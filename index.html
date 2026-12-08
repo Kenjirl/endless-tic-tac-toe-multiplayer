@@ -20,7 +20,13 @@
 </head>
 <body class="min-h-dvh bg-linear-to-r from-rose-700 via-fuchsia-700 to-indigo-700 font-quicksand text-white antialiased">
 
-    <!-- How to play (opens a modal); visible on every screen -->
+    <!-- Settings and How to play (open modals); visible on every screen -->
+    <button id="settingsBtn" type="button" aria-label="Settings" title="Settings"
+        class="fixed left-3 top-3 z-10 flex h-10 items-center gap-1.5 rounded-full border border-white/40 bg-white/20 px-2.5 shadow-lg backdrop-blur transition hover:bg-white/30 active:scale-95">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-5"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <!-- Hidden on phones during a game: the status bar leaves no room; it shows the level there instead. -->
+        <span id="difficultyLabel" class="pr-1 text-sm font-bold capitalize"></span>
+    </button>
     <button id="helpBtn" type="button" aria-label="How to play" title="How to play"
         class="fixed right-3 top-3 z-10 flex size-10 items-center justify-center rounded-full border border-white/40 bg-white/20 text-xl font-bold shadow-lg backdrop-blur transition hover:bg-white/30 active:scale-95">
         ?
@@ -33,7 +39,7 @@
             <h1 class="mt-2 font-indie text-5xl leading-tight drop-shadow">Endless<br>Tic-Tac-Toe</h1>
             <p class="mt-2 text-sm text-white/80">Only 3 pieces each. Your oldest one fades away.</p>
 
-            <div class="mt-6 space-y-4 rounded-3xl bg-white/15 p-5 shadow-xl backdrop-blur">
+            <div class="mt-6 flex flex-col gap-4 rounded-3xl bg-white/15 p-5 shadow-xl backdrop-blur">
                 <button id="createBtn" type="button"
                     class="w-full rounded-full bg-white py-3 font-bold shadow transition hover:bg-white/90 active:scale-[0.98] disabled:opacity-60">
                     <span class="text-brand">Create a room</span>

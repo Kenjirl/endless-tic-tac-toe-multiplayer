@@ -3,7 +3,9 @@ import { applyMove, newGame, otherSide, type GameState, type Side } from "../sha
 import {
   CLOSE,
   FORFEIT_MS,
+  DIFFICULTIES,
   type ClientMessage,
+  type Difficulty,
   type EndReason,
   type ErrorCode,
   type RoomStatus,
@@ -25,6 +27,10 @@ interface RoomData {
   endReason: EndReason | null;
   rematch: Record<Side, boolean>;
   score: Record<Side, number>;
+  /** Missing in rooms stored before difficulty existed. */
+  difficulty?: Difficulty;
+  /** Token of the room creator; passes to the remaining player if they leave. */
+  host?: string | null;
   /** When each seated player lost their last connection. */
   offlineSince: Record<Side, number | null>;
   lastMove: RoomView["lastMove"];
@@ -61,6 +67,8 @@ export class Room extends DurableObject<Env> {
       endReason: null,
       rematch: { X: false, O: false },
       score: { X: 0, O: 0 },
+      difficulty: "medium",
+      host: null,
       offlineSince: { X: null, O: null },
       lastMove: null,
       lastActivity: Date.now(),
@@ -84,6 +92,7 @@ export class Room extends DurableObject<Env> {
       side = SIDES.find((s) => room.seats[s] === null) ?? null;
       if (!side) return this.reject(server, client, "full", CLOSE.full);
       room.seats[side] = token;
+      room.host ??= token;
       room.score = { X: 0, O: 0 }; // new opponent, new score
       if (room.seats.X && room.seats.O && room.status !== "playing") this.startGame();
     }
@@ -134,13 +143,17 @@ export class Room extends DurableObject<Env> {
         }
         break;
       }
+      case "difficulty": {
+        if (room.host !== room.seats[side] || !DIFFICULTIES.includes(msg.value)) return this.sendError(ws, "bad_request");
+        if (room.status === "playing") return this.sendError(ws, "game_in_progress");
+        room.difficulty = msg.value;
+        break;
+      }
       case "leave": {
         if (room.status === "playing" && room.seats[otherSide(side)]) {
           this.finish(otherSide(side), "left");
         }
-        room.seats[side] = null;
-        room.offlineSince[side] = null;
-        room.rematch = { X: false, O: false };
+        this.freeSeat(side);
         ws.close(CLOSE.left, "left");
         break;
       }
@@ -173,9 +186,7 @@ export class Room extends DurableObject<Env> {
         this.finish(otherSide(side), "forfeit");
       }
       // Free the seat so someone else can join with the code.
-      room.seats[side] = null;
-      room.offlineSince[side] = null;
-      room.rematch = { X: false, O: false };
+      this.freeSeat(side);
     }
 
     if (this.ctx.getWebSockets().length === 0 && now - room.lastActivity >= IDLE_MS) {
@@ -202,6 +213,14 @@ export class Room extends DurableObject<Env> {
     room.offlineSince[side] = Date.now();
     await this.persist();
     this.broadcast();
+  }
+
+  private freeSeat(side: Side): void {
+    const room = this.room!;
+    if (room.host === room.seats[side]) room.host = room.seats[otherSide(side)];
+    room.seats[side] = null;
+    room.offlineSince[side] = null;
+    room.rematch = { X: false, O: false };
   }
 
   private startGame(): void {
@@ -268,6 +287,8 @@ export class Room extends DurableObject<Env> {
       seats: { X: seat("X"), O: seat("O") },
       rematch: room.rematch,
       score: room.score,
+      difficulty: room.difficulty ?? "medium",
+      host: this.sideOf(room.host ?? null),
       lastMove: room.lastMove,
     };
   }

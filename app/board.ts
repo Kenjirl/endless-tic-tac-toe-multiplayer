@@ -1,4 +1,18 @@
-import { fadingCell, type GameState, type Side } from "../shared/engine";
+import { newGame, type GameState, type Side } from "../shared/engine";
+import type { Difficulty } from "../shared/protocol";
+
+/** Piece color by age, newest first. The last one is the piece about to disappear. */
+const AGE_COLORS: Record<Side, string[]> = {
+  X: ["text-white", "text-rose-300", "text-rose-500"],
+  O: ["text-white", "text-indigo-300", "text-indigo-500"],
+};
+const ALL_COLORS = [...AGE_COLORS.X, ...AGE_COLORS.O];
+
+/** Text color for a piece `age` moves old (0 = newest; 2 = about to disappear). */
+export function pieceColor(side: Side, age: number, difficulty: Difficulty): string {
+  const shown = difficulty === "hard" ? 0 : difficulty === "medium" ? (age === 2 ? 2 : 0) : age;
+  return AGE_COLORS[side][shown];
+}
 
 /** Keyboard layouts from the original game: a 3x3 block of keys per player. */
 export const KEYMAP: Record<Side, string> = { X: "qweasdzxc", O: "uiohjkbnm" };
@@ -19,6 +33,8 @@ export class Board {
   private cells: HTMLButtonElement[] = [];
   private values: HTMLElement[] = [];
   private hints: Record<Side, HTMLElement[]> = { X: [], O: [] };
+  private last: [GameState, boolean] = [newGame(), false];
+  private difficulty: Difficulty = "medium";
 
   constructor(root: HTMLElement, onCell: (cell: number) => void) {
     root.replaceChildren();
@@ -65,8 +81,13 @@ export class Board {
     }
   }
 
+  setDifficulty(difficulty: Difficulty): void {
+    this.difficulty = difficulty;
+    this.render(...this.last);
+  }
+
   render(game: GameState, interactive: boolean): void {
-    const fading = { X: fadingCell(game, "X"), O: fadingCell(game, "O") };
+    this.last = [game, interactive];
     const winLine = new Set(game.winLine ?? []);
 
     for (let i = 0; i < 9; i++) {
@@ -80,10 +101,11 @@ export class Board {
       value.classList.toggle("scale-100", !!piece);
       value.classList.toggle("translate-y-0", !!piece);
 
-      const isFading = !!piece && !game.winner && fading[piece] === i;
-      value.classList.toggle("text-rose-500", isFading && piece === "X");
-      value.classList.toggle("text-indigo-500", isFading && piece === "O");
-      value.classList.toggle("text-white", !isFading);
+      // 0 = newest. Age 2 only exists when the player has 3 pieces, i.e. it is fading.
+      const q = piece ? game.queue[piece] : [];
+      const age = q.length - 1 - q.indexOf(i);
+      value.classList.remove(...ALL_COLORS);
+      value.classList.add(piece && !game.winner ? pieceColor(piece, age, this.difficulty) : "text-white");
 
       const won = winLine.has(i);
       cell.classList.toggle("bg-rose-700", won && game.winner === "X");

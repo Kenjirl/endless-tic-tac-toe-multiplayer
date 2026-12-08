@@ -12,6 +12,10 @@ export function normalizeCode(input: string): string {
 /** A player who goes offline mid-game loses after this long. */
 export const FORFEIT_MS = 60_000;
 
+/** How much the board colors pieces by age. Set by the room creator, same for both players. */
+export type Difficulty = "easy" | "medium" | "hard";
+export const DIFFICULTIES: readonly Difficulty[] = ["easy", "medium", "hard"];
+
 export type RoomStatus = "waiting" | "playing" | "finished";
 export type EndReason = "line" | "forfeit" | "left";
 
@@ -32,6 +36,9 @@ export interface RoomView {
   seats: Record<Side, SeatView>;
   rematch: Record<Side, boolean>;
   score: Record<Side, number>;
+  difficulty: Difficulty;
+  /** The side of the room creator, who alone can change the difficulty, and only between games. */
+  host: Side | null;
   /** The move that produced this state, so clients can play sounds/animations. */
   lastMove: { side: Side; cell: number; removed: number | null } | null;
 }
@@ -39,6 +46,7 @@ export interface RoomView {
 export type ClientMessage =
   | { type: "move"; cell: number }
   | { type: "rematch" }
+  | { type: "difficulty"; value: Difficulty }
   | { type: "leave" };
 
 export type ErrorCode =
@@ -46,6 +54,7 @@ export type ErrorCode =
   | "full"
   | "bad_request"
   | "not_playing"
+  | "game_in_progress"
   | "game_over"
   | "not_your_turn"
   | "occupied"

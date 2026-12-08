@@ -1,8 +1,8 @@
 import "./style.css";
 import Swal from "sweetalert2";
 import { applyMove, newGame, otherSide, sideToMove, type GameState, type Side } from "../shared/engine";
-import { CLOSE, CODE_PATTERN, normalizeCode, type RoomView } from "../shared/protocol";
-import { Board, keyToCell } from "./board";
+import { CLOSE, CODE_PATTERN, normalizeCode, type Difficulty, type RoomView } from "../shared/protocol";
+import { Board, keyToCell, pieceColor } from "./board";
 import { celebrate, sounds } from "./fx";
 import { RoomConnection } from "./net";
 
@@ -26,6 +26,8 @@ const ui = {
   panel: $("panel"),
   leaveBtn: $<HTMLButtonElement>("leaveBtn"),
   restartBtn: $<HTMLButtonElement>("restartBtn"),
+  settingsBtn: $<HTMLButtonElement>("settingsBtn"),
+  difficultyLabel: $("difficultyLabel"),
 };
 
 const BUTTON =
@@ -44,6 +46,7 @@ const toast = Swal.mixin({
 function showScreen(screen: "lobby" | "game"): void {
   ui.lobby.hidden = screen !== "lobby";
   ui.game.hidden = screen !== "game";
+  ui.difficultyLabel.classList.toggle("max-md:hidden", screen === "game");
 }
 
 function setStatus(main: string, sub: string, active: boolean): void {
@@ -94,11 +97,29 @@ interface Mode {
   onKey(key: string): void;
   leave(): void;
   restart?(): void;
+  /** Redraw after a local setting changed. */
+  refresh?(): void;
+  /** Online only: the room's difficulty, and whether this player may change it. */
+  roomDifficulty?(): { value: Difficulty; isHost: boolean; playing: boolean; set(value: Difficulty): void };
   dispose(): void;
+}
+
+/** This device's own difficulty, used for local games. */
+function localDifficulty(): Difficulty {
+  return (localStorage.getItem("ettt-difficulty") as Difficulty | null) ?? "medium";
 }
 
 let mode: Mode | null = null;
 const board = new Board(ui.board, (cell) => mode?.onCell(cell));
+
+/** Color the board for this difficulty and show it on the Settings button. */
+function applyDifficulty(difficulty: Difficulty): void {
+  board.setDifficulty(difficulty);
+  ui.difficultyLabel.textContent = difficulty;
+  ui.settingsBtn.setAttribute("aria-label", `Settings, difficulty ${difficulty}`);
+}
+
+applyDifficulty(localDifficulty());
 
 function toLobby(): void {
   mode?.dispose();
@@ -106,6 +127,7 @@ function toLobby(): void {
   history.replaceState(null, "", "/");
   hidePanel();
   setNotice(null);
+  applyDifficulty(localDifficulty());
   showScreen("lobby");
 }
 
@@ -124,7 +146,7 @@ function startLocal(): void {
   const render = () => {
     board.render(state, !state.winner);
     if (state.winner) {
-      setStatus(`${state.winner} wins!`, `Turn ${state.turn} · this device`, true);
+      setStatus(`${state.winner} wins!`, `Turn ${state.turn} · this device · ${localDifficulty()}`, true);
       showPanel(
         `<p class="font-indie text-4xl text-indigo-700">${state.winner} wins!</p>
          <p class="mt-1 text-sm">Three in a row.</p>
@@ -134,7 +156,7 @@ function startLocal(): void {
     } else {
       const turn = sideToMove(state);
       const main = state.turn === 0 ? "Endless Tic-Tac-Toe" : `${turn}'s turn`;
-      setStatus(main, `Turn ${state.turn + 1} · this device`, state.turn > 0);
+      setStatus(main, `Turn ${state.turn + 1} · this device · ${localDifficulty()}`, state.turn > 0);
       hidePanel();
     }
   };
@@ -163,6 +185,7 @@ function startLocal(): void {
       if (cell >= 0) this.onCell(cell);
     },
     leave: toLobby,
+    refresh: render,
     async restart() {
       if (state.turn === 0) return;
       const { isConfirmed } = await Swal.fire({
@@ -314,6 +337,9 @@ function joinRoom(code: string): void {
       sounds.finish();
       if (view.game.winner === me) celebrate();
     }
+    if (prev && prev.difficulty !== view.difficulty && view.host !== me) {
+      void toast.fire({ icon: "info", title: `The room creator set difficulty to ${view.difficulty}` });
+    }
     if (prev && prevMe && prev.seats[otherSide(prevMe)].taken && !view.seats[otherSide(me)].taken) {
       void toast.fire({ icon: "info", title: "Your opponent left the room" });
     }
@@ -326,9 +352,10 @@ function joinRoom(code: string): void {
     const myTurn = status === "playing" && sideToMove(game) === me;
 
     board.showHints([me]);
+    applyDifficulty(view.difficulty);
     board.render(game, connected && myTurn);
 
-    const sub = `Room ${view.code} · You are ${me}`;
+    const sub = `Room ${view.code} · You are ${me} · ${view.difficulty}`;
     if (status === "waiting") setStatus("Waiting for opponent…", sub, false);
     else if (status === "playing") setStatus(`Turn ${game.turn + 1} · ${myTurn ? "Your turn" : "Opponent's turn"}`, sub, true);
     else setStatus(game.winner === me ? "You win!" : "You lose", sub, true);
@@ -415,6 +442,12 @@ function joinRoom(code: string): void {
       if (!view || !me || view.status !== "playing" || sideToMove(view.game) !== me) return;
       conn.send({ type: "move", cell });
     },
+    roomDifficulty: () => ({
+      value: view?.difficulty ?? "medium",
+      isHost: !!view && view.host === me,
+      playing: view?.status === "playing",
+      set: (value) => conn.send({ type: "difficulty", value }),
+    }),
     onKey(key) {
       if (!me) return;
       const cell = keyToCell(key, [me]);
@@ -488,6 +521,7 @@ function showHowToPlay(): void {
         <li>The board never fills up, so someone always wins eventually.</li>
         <li>Online, sides swap after every rematch.</li>
       </ul>
+      <p class="mt-2 text-left text-sm text-slate-600">Pick how much color help you get under <b>Settings</b>.</p>
       <p class="mt-5 text-xs font-bold uppercase tracking-widest text-slate-500">Keyboard</p>
       <div class="mt-2 grid grid-cols-3 gap-2 text-xs text-slate-500">
         ${(
@@ -508,9 +542,96 @@ function showHowToPlay(): void {
   });
 }
 
+// --- Settings ----------------------------------------------------------------
+
+const DIFFICULTY_OPTIONS: [Difficulty, string, string][] = [
+  ["easy", "Easy", "Every piece shows its age: white (newest), light, then red/blue (about to disappear)."],
+  ["medium", "Medium", "Only the piece about to disappear turns red/blue."],
+  ["hard", "Hard", "No colors. Remember the order yourself."],
+];
+
+/** X X X  O O O, oldest to newest, colored as the board would show them. */
+function colorPreview(difficulty: Difficulty): string {
+  const marks = (["X", "O"] as const)
+    .map((side) => [2, 1, 0].map((age) => `<span class="${pieceColor(side, age, difficulty)}">${side}</span>`).join(""))
+    .join('<span class="w-2"></span>');
+  return `
+    <span aria-hidden="true" class="flex shrink-0 gap-0.5 rounded-md bg-slate-800 px-1.5 pt-0.5 font-indie text-lg leading-none">${marks}</span>`;
+}
+
+const CHIP = "inline-flex! items-center gap-1.5 rounded-full py-1.5 pl-3 pr-4 text-sm font-bold shadow outline-offset-2 transition focus-visible:outline-2 focus-visible:outline-indigo-400 active:scale-95";
+
+function chipIcon(mark: "X" | "O"): string {
+  return `<span aria-hidden="true" class="pt-0.5 font-indie text-xl leading-none">${mark}</span>`;
+}
+
+async function showSettings(): Promise<void> {
+  const room = mode?.roomDifficulty?.();
+  const canEdit = !room || (room.isHost && !room.playing);
+  const roomNote = !room ? ""
+    : !room.isHost ? "Only the room creator can change this."
+    : room.playing ? "You can change this between games."
+    : "You created this room, so you choose for both players.";
+  let selected = room?.value ?? localDifficulty();
+  const { isConfirmed } = await Swal.fire({
+    title: "Settings",
+    html: `
+      <p class="flex justify-between text-xs text-slate-500">
+        <span class="font-bold uppercase tracking-widest">Difficulty</span>
+        <span aria-hidden="true">Examples: oldest → newest</span>
+      </p>
+      ${roomNote && `<p class="mt-1 text-left text-sm text-slate-600">${roomNote}</p>`}
+      <div role="radiogroup" aria-label="Difficulty" class="mt-2 space-y-2">
+        ${DIFFICULTY_OPTIONS.map(
+          ([id, label, desc]) => `
+          <button type="button" role="radio" data-difficulty="${id}" ${canEdit ? "" : "disabled"}
+            class="group relative block w-full rounded-lg border-2 border-slate-200 p-3 text-left transition enabled:hover:bg-slate-50 disabled:opacity-70 aria-checked:border-indigo-600 aria-checked:opacity-100">
+            <span class="absolute -left-2 -top-2 flex size-6 items-center justify-center rounded-md border-2 border-slate-200 bg-white pt-0.5 font-indie text-lg leading-none transition-colors duration-200 group-aria-checked:border-indigo-600 group-aria-checked:bg-indigo-600 group-aria-checked:text-white" data-mark></span>
+            <span class="flex items-center justify-between gap-2"><b class="text-slate-800">${label}</b>${colorPreview(id)}</span>
+            <span class="mt-1 block text-sm text-slate-600">${desc}</span>
+          </button>`,
+        ).join("")}
+      </div>`,
+    didOpen(popup) {
+      const options = [...popup.querySelectorAll<HTMLElement>("[data-difficulty]")];
+      const paint = () => {
+        for (const el of options) {
+          const on = el.dataset.difficulty === selected;
+          el.setAttribute("aria-checked", String(on));
+          el.querySelector("[data-mark]")!.textContent = on ? "O" : "";
+        }
+      };
+      for (const el of options) {
+        el.addEventListener("click", () => {
+          selected = el.dataset.difficulty as Difficulty;
+          paint();
+        });
+      }
+      paint();
+    },
+    confirmButtonText: canEdit ? `${chipIcon("O")}Save` : `${chipIcon("X")}Close`,
+    cancelButtonText: `${chipIcon("X")}Cancel`,
+    showCancelButton: canEdit,
+    reverseButtons: true,
+    buttonsStyling: false,
+    customClass: {
+      actions: "gap-2",
+      confirmButton: `${CHIP} bg-indigo-700 text-white hover:bg-indigo-800`,
+      // Only when shown: the forced display would un-hide it.
+      cancelButton: canEdit ? `${CHIP} bg-slate-100 text-slate-700 hover:bg-slate-200` : "",
+    },
+  });
+  if (!isConfirmed || !canEdit) return;
+  if (room) return room.set(selected);
+  localStorage.setItem("ettt-difficulty", selected);
+  applyDifficulty(selected);
+  mode?.refresh?.();
+}
+
 // --- Wiring ------------------------------------------------------------------
 
 $("helpBtn").addEventListener("click", showHowToPlay);
+$("settingsBtn").addEventListener("click", showSettings);
 
 ui.createBtn.addEventListener("click", createRoom);
 ui.localBtn.addEventListener("click", startLocal);
