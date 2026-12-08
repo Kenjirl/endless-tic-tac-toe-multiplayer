@@ -1,6 +1,6 @@
 import "./style.css";
 import Swal from "sweetalert2";
-import { applyMove, newGame, otherSide, sideToMove, type GameState, type Side } from "../shared/engine";
+import { applyMove, newGame, otherSide, sideToMove, type GameMode, type GameState, type Side } from "../shared/engine";
 import { CLOSE, CODE_PATTERN, normalizeCode, type Difficulty, type RoomView } from "../shared/protocol";
 import { Board, keyToCell, pieceColor } from "./board";
 import { celebrate, sounds } from "./fx";
@@ -28,6 +28,8 @@ const ui = {
   restartBtn: $<HTMLButtonElement>("restartBtn"),
   settingsBtn: $<HTMLButtonElement>("settingsBtn"),
   difficultyLabel: $("difficultyLabel"),
+  titleEndless: $("titleEndless"),
+  tagline: $("tagline"),
 };
 
 const BUTTON =
@@ -99,27 +101,43 @@ interface Mode {
   restart?(): void;
   /** Redraw after a local setting changed. */
   refresh?(): void;
-  /** Online only: the room's difficulty, and whether this player may change it. */
-  roomDifficulty?(): { value: Difficulty; isHost: boolean; playing: boolean; set(value: Difficulty): void };
+  /** Online only: the room's settings, and whether this player may change them. */
+  roomSettings?(): { value: Settings; isHost: boolean; playing: boolean; set(value: Settings): void };
   dispose(): void;
 }
 
-/** This device's own difficulty, used for local games. */
-function localDifficulty(): Difficulty {
-  return (localStorage.getItem("ettt-difficulty") as Difficulty | null) ?? "medium";
+interface Settings {
+  mode: GameMode;
+  difficulty: Difficulty;
+}
+
+/** This device's own settings, used for local games and the lobby. */
+function localSettings(): Settings {
+  return {
+    mode: localStorage.getItem("ettt-mode") === "normal" ? "normal" : "endless",
+    difficulty: (localStorage.getItem("ettt-difficulty") as Difficulty | null) ?? "medium",
+  };
+}
+
+/** Short name for the Settings button and status bar. Difficulty means nothing in normal mode. */
+function settingsLabel(s: Settings): string {
+  return s.mode === "normal" ? "normal" : s.difficulty;
 }
 
 let mode: Mode | null = null;
 const board = new Board(ui.board, (cell) => mode?.onCell(cell));
 
-/** Color the board for this difficulty and show it on the Settings button. */
-function applyDifficulty(difficulty: Difficulty): void {
-  board.setDifficulty(difficulty);
-  ui.difficultyLabel.textContent = difficulty;
-  ui.settingsBtn.setAttribute("aria-label", `Settings, difficulty ${difficulty}`);
+/** Color the board, label the Settings button, and strike "Endless" in normal mode. */
+function applySettings(s: Settings): void {
+  const normal = s.mode === "normal";
+  board.setDifficulty(s.difficulty);
+  ui.difficultyLabel.textContent = settingsLabel(s);
+  ui.settingsBtn.setAttribute("aria-label", `Settings, ${normal ? "normal mode" : `difficulty ${s.difficulty}`}`);
+  ui.titleEndless.classList.toggle("line-through", normal);
+  ui.tagline.classList.toggle("line-through", normal);
 }
 
-applyDifficulty(localDifficulty());
+applySettings(localSettings());
 
 function toLobby(): void {
   mode?.dispose();
@@ -127,7 +145,7 @@ function toLobby(): void {
   history.replaceState(null, "", "/");
   hidePanel();
   setNotice(null);
-  applyDifficulty(localDifficulty());
+  applySettings(localSettings());
   showScreen("lobby");
 }
 
@@ -141,28 +159,31 @@ function startLocal(): void {
   board.showHints(["X", "O"]);
   setNotice(null);
 
-  let state: GameState = newGame();
+  let state: GameState = newGame(localSettings().mode);
 
   const render = () => {
-    board.render(state, !state.winner);
-    if (state.winner) {
-      setStatus(`${state.winner} wins!`, `Turn ${state.turn} · this device · ${localDifficulty()}`, true);
+    const label = settingsLabel(localSettings());
+    const over = state.winner ? `${state.winner} wins!` : state.draw ? "Draw!" : null;
+    board.render(state, !over);
+    if (over) {
+      setStatus(over, `Turn ${state.turn} · this device · ${label}`, true);
       showPanel(
-        `<p class="font-indie text-4xl text-indigo-700">${state.winner} wins!</p>
-         <p class="mt-1 text-sm">Three in a row.</p>
+        `<p class="font-indie text-4xl text-indigo-700">${over}</p>
+         <p class="mt-1 text-sm">${state.winner ? "Three in a row." : "The board is full."}</p>
          <button data-action="again" class="${PRIMARY} mt-4">Play again</button>`,
         { again: reset },
       );
     } else {
       const turn = sideToMove(state);
-      const main = state.turn === 0 ? "Endless Tic-Tac-Toe" : `${turn}'s turn`;
-      setStatus(main, `Turn ${state.turn + 1} · this device · ${localDifficulty()}`, state.turn > 0);
+      const title = state.mode === "normal" ? "Tic-Tac-Toe" : "Endless Tic-Tac-Toe";
+      const main = state.turn === 0 ? title : `${turn}'s turn`;
+      setStatus(main, `Turn ${state.turn + 1} · this device · ${label}`, state.turn > 0);
       hidePanel();
     }
   };
 
   const reset = () => {
-    state = newGame();
+    state = newGame(localSettings().mode);
     sounds.start();
     render();
   };
@@ -173,28 +194,28 @@ function startLocal(): void {
       if (!result.ok) return;
       state = result.state;
       sounds.pop();
-      if (state.winner) {
-        sounds.finish();
-        celebrate();
-      }
+      if (state.winner || state.draw) sounds.finish();
+      if (state.winner) celebrate();
       render();
     },
     onKey(key) {
-      if (state.winner) return;
+      if (state.winner || state.draw) return;
       const cell = keyToCell(key, [sideToMove(state)]);
       if (cell >= 0) this.onCell(cell);
     },
     leave: toLobby,
-    refresh: render,
+    refresh() {
+      // A different mode needs a fresh board.
+      if (state.mode !== localSettings().mode) state = newGame(localSettings().mode);
+      render();
+    },
     async restart() {
       if (state.turn === 0) return;
       const { isConfirmed } = await Swal.fire({
         title: "Restart the game?",
         icon: "question",
         iconColor: "#be123c",
-        showCancelButton: true,
-        confirmButtonColor: "#4338ca",
-        confirmButtonText: "Restart",
+        ...chipButtons(`${chipIcon("O")}Restart`),
       });
       if (isConfirmed) reset();
     },
@@ -337,8 +358,9 @@ function joinRoom(code: string): void {
       sounds.finish();
       if (view.game.winner === me) celebrate();
     }
-    if (prev && prev.difficulty !== view.difficulty && view.host !== me) {
-      void toast.fire({ icon: "info", title: `The room creator set difficulty to ${view.difficulty}` });
+    if (prev && (prev.difficulty !== view.difficulty || prev.mode !== view.mode) && view.host !== me) {
+      const chosen = view.mode === "normal" ? "Normal mode" : `Endless mode, ${view.difficulty}`;
+      void toast.fire({ icon: "info", title: `The room creator chose ${chosen}` });
     }
     if (prev && prevMe && prev.seats[otherSide(prevMe)].taken && !view.seats[otherSide(me)].taken) {
       void toast.fire({ icon: "info", title: "Your opponent left the room" });
@@ -352,13 +374,13 @@ function joinRoom(code: string): void {
     const myTurn = status === "playing" && sideToMove(game) === me;
 
     board.showHints([me]);
-    applyDifficulty(view.difficulty);
+    applySettings(view);
     board.render(game, connected && myTurn);
 
-    const sub = `Room ${view.code} · You are ${me} · ${view.difficulty}`;
+    const sub = `Room ${view.code} · You are ${me} · ${settingsLabel(view)}`;
     if (status === "waiting") setStatus("Waiting for opponent…", sub, false);
     else if (status === "playing") setStatus(`Turn ${game.turn + 1} · ${myTurn ? "Your turn" : "Opponent's turn"}`, sub, true);
-    else setStatus(game.winner === me ? "You win!" : "You lose", sub, true);
+    else setStatus(game.winner === me ? "You win!" : view.endReason === "draw" ? "Draw" : "You lose", sub, true);
 
     renderNotice();
     renderPanel(opp);
@@ -401,8 +423,10 @@ function joinRoom(code: string): void {
 
     // finished
     const won = game.winner === me;
+    const draw = endReason === "draw";
     const reasons: Record<string, [string, string]> = {
       line: ["Three in a row!", "Your opponent got three in a row."],
+      draw: ["The board is full.", "The board is full."],
       forfeit: ["Your opponent was disconnected for too long.", "You were disconnected for too long."],
       left: ["Your opponent left the game.", "You left the game."],
     };
@@ -424,7 +448,7 @@ function joinRoom(code: string): void {
     if (panelKey === key) return;
     panelKey = key;
     showPanel(
-      `<p class="font-indie text-4xl ${won ? "text-indigo-700" : "text-rose-700"}">${won ? "You win!" : "You lose"}</p>
+      `<p class="font-indie text-4xl ${won ? "text-indigo-700" : draw ? "text-slate-700" : "text-rose-700"}">${won ? "You win!" : draw ? "Draw" : "You lose"}</p>
        <p class="mt-1 text-sm">${reason}</p>
        <p class="mt-3 text-sm font-semibold text-slate-500">You <span class="text-lg text-slate-800">${score[me]} – ${score[opp]}</span> Opponent</p>
        ${rematchHtml}`,
@@ -442,11 +466,11 @@ function joinRoom(code: string): void {
       if (!view || !me || view.status !== "playing" || sideToMove(view.game) !== me) return;
       conn.send({ type: "move", cell });
     },
-    roomDifficulty: () => ({
-      value: view?.difficulty ?? "medium",
+    roomSettings: () => ({
+      value: { mode: view?.mode ?? "endless", difficulty: view?.difficulty ?? "medium" },
       isHost: !!view && view.host === me,
       playing: view?.status === "playing",
-      set: (value) => conn.send({ type: "difficulty", value }),
+      set: (value) => conn.send({ type: "settings", ...value }),
     }),
     onKey(key) {
       if (!me) return;
@@ -460,9 +484,7 @@ function joinRoom(code: string): void {
           title: "Leave the game?",
           text: "You will lose this game.",
           icon: "warning",
-          showCancelButton: true,
-          confirmButtonText: "Leave",
-          confirmButtonColor: "#be123c",
+          ...chipButtons(`${chipIcon("O")}Leave`, "bg-rose-700 hover:bg-rose-800"),
         });
         if (!isConfirmed || disposed) return;
       }
@@ -521,7 +543,7 @@ function showHowToPlay(): void {
         <li>The board never fills up, so someone always wins eventually.</li>
         <li>Online, sides swap after every rematch.</li>
       </ul>
-      <p class="mt-2 text-left text-sm text-slate-600">Pick how much color help you get under <b>Settings</b>.</p>
+      <p class="mt-2 text-left text-sm text-slate-600">In <b>Settings</b>, pick how much color help you get, or switch to Normal mode for classic Tic-Tac-Toe.</p>
       <p class="mt-5 text-xs font-bold uppercase tracking-widest text-slate-500">Keyboard</p>
       <div class="mt-2 grid grid-cols-3 gap-2 text-xs text-slate-500">
         ${(
@@ -565,66 +587,97 @@ function chipIcon(mark: "X" | "O"): string {
   return `<span aria-hidden="true" class="pt-0.5 font-indie text-xl leading-none">${mark}</span>`;
 }
 
+/** Swal options for compact chip buttons: "X Cancel" on the left, the confirm chip on the right. */
+function chipButtons(confirmHtml: string, confirmColor = "bg-indigo-700 hover:bg-indigo-800", showCancel = true) {
+  return {
+    confirmButtonText: confirmHtml,
+    cancelButtonText: `${chipIcon("X")}Cancel`,
+    showCancelButton: showCancel,
+    reverseButtons: true,
+    buttonsStyling: false,
+    customClass: {
+      actions: "gap-2",
+      confirmButton: `${CHIP} text-white ${confirmColor}`,
+      // Only when shown: the forced display would un-hide it.
+      cancelButton: showCancel ? `${CHIP} bg-slate-100 text-slate-700 hover:bg-slate-200` : "",
+    },
+  };
+}
+
+const MODE_OPTIONS: [GameMode, string, string][] = [
+  ["endless", "Endless", "Only 3 pieces each. Your oldest one disappears, so there are no draws."],
+  ["normal", "Normal", "Classic Tic-Tac-Toe. Pieces stay, and a full board is a draw."],
+];
+
+/** One selectable card. `group` is the Settings key it sets. */
+function optionCard(group: keyof Settings, id: string, label: string, desc: string, extra = ""): string {
+  return `
+    <button type="button" role="radio" data-group="${group}" data-value="${id}"
+      class="group relative block w-full rounded-lg border-2 border-slate-200 p-3 text-left transition enabled:hover:bg-slate-50 aria-checked:border-indigo-600">
+      <span class="absolute -left-2 -top-2 flex size-6 items-center justify-center rounded-md border-2 border-slate-200 bg-white pt-0.5 font-indie text-lg leading-none transition-colors duration-200 group-aria-checked:border-indigo-600 group-aria-checked:bg-indigo-600 group-aria-checked:text-white" data-mark></span>
+      <span class="flex items-center justify-between gap-2"><b class="text-slate-800">${label}</b>${extra}</span>
+      <span class="mt-1 block text-sm text-slate-600">${desc}</span>
+    </button>`;
+}
+
+const SECTION = "flex justify-between text-xs text-slate-500";
+const SECTION_TITLE = "font-bold uppercase tracking-widest";
+
 async function showSettings(): Promise<void> {
-  const room = mode?.roomDifficulty?.();
+  const room = mode?.roomSettings?.();
   const canEdit = !room || (room.isHost && !room.playing);
-  const roomNote = !room ? ""
-    : !room.isHost ? "Only the room creator can change this."
-    : room.playing ? "You can change this between games."
+  const note = !room ? (mode?.refresh ? "Changing the mode starts a new game." : "")
+    : !room.isHost ? "Only the room creator can change these."
+    : room.playing ? "You can change these between games."
     : "You created this room, so you choose for both players.";
-  let selected = room?.value ?? localDifficulty();
+  const selected: Settings = { ...(room?.value ?? localSettings()) };
   const { isConfirmed } = await Swal.fire({
     title: "Settings",
     html: `
-      <p class="flex justify-between text-xs text-slate-500">
-        <span class="font-bold uppercase tracking-widest">Difficulty</span>
-        <span aria-hidden="true">Examples: oldest → newest</span>
-      </p>
-      ${roomNote && `<p class="mt-1 text-left text-sm text-slate-600">${roomNote}</p>`}
-      <div role="radiogroup" aria-label="Difficulty" class="mt-2 space-y-2">
-        ${DIFFICULTY_OPTIONS.map(
-          ([id, label, desc]) => `
-          <button type="button" role="radio" data-difficulty="${id}" ${canEdit ? "" : "disabled"}
-            class="group relative block w-full rounded-lg border-2 border-slate-200 p-3 text-left transition enabled:hover:bg-slate-50 disabled:opacity-70 aria-checked:border-indigo-600 aria-checked:opacity-100">
-            <span class="absolute -left-2 -top-2 flex size-6 items-center justify-center rounded-md border-2 border-slate-200 bg-white pt-0.5 font-indie text-lg leading-none transition-colors duration-200 group-aria-checked:border-indigo-600 group-aria-checked:bg-indigo-600 group-aria-checked:text-white" data-mark></span>
-            <span class="flex items-center justify-between gap-2"><b class="text-slate-800">${label}</b>${colorPreview(id)}</span>
-            <span class="mt-1 block text-sm text-slate-600">${desc}</span>
-          </button>`,
-        ).join("")}
+      ${note && `<p class="text-sm text-slate-600">${note}</p>`}
+      <div class="mt-2 max-h-[55dvh] space-y-2 overflow-y-auto px-2 pb-1 pt-2 text-left">
+        <p class="${SECTION}">
+          <span class="${SECTION_TITLE}">Difficulty</span>
+          <span aria-hidden="true" data-difficulty-hint></span>
+        </p>
+        <div role="radiogroup" aria-label="Difficulty" class="space-y-3 pt-1">
+          ${DIFFICULTY_OPTIONS.map(([id, label, desc]) => optionCard("difficulty", id, label, desc, colorPreview(id))).join("")}
+        </div>
+        <p class="${SECTION} pt-3"><span class="${SECTION_TITLE}">Mode</span></p>
+        <div role="radiogroup" aria-label="Mode" class="space-y-3 pt-1">
+          ${MODE_OPTIONS.map(([id, label, desc]) => optionCard("mode", id, label, desc)).join("")}
+        </div>
       </div>`,
     didOpen(popup) {
-      const options = [...popup.querySelectorAll<HTMLElement>("[data-difficulty]")];
+      const options = [...popup.querySelectorAll<HTMLButtonElement>("[data-group]")];
+      const hint = popup.querySelector("[data-difficulty-hint]")!;
       const paint = () => {
         for (const el of options) {
-          const on = el.dataset.difficulty === selected;
+          const group = el.dataset.group as keyof Settings;
+          const on = selected[group] === el.dataset.value;
           el.setAttribute("aria-checked", String(on));
           el.querySelector("[data-mark]")!.textContent = on ? "O" : "";
+          const unused = group === "difficulty" && selected.mode === "normal";
+          el.disabled = !canEdit || unused;
+          el.classList.toggle("opacity-50", unused || (!canEdit && !on));
         }
+        hint.textContent = selected.mode === "normal" ? "Endless mode only" : "Examples: oldest → newest";
       };
       for (const el of options) {
         el.addEventListener("click", () => {
-          selected = el.dataset.difficulty as Difficulty;
+          Object.assign(selected, { [el.dataset.group!]: el.dataset.value });
           paint();
         });
       }
       paint();
     },
-    confirmButtonText: canEdit ? `${chipIcon("O")}Save` : `${chipIcon("X")}Close`,
-    cancelButtonText: `${chipIcon("X")}Cancel`,
-    showCancelButton: canEdit,
-    reverseButtons: true,
-    buttonsStyling: false,
-    customClass: {
-      actions: "gap-2",
-      confirmButton: `${CHIP} bg-indigo-700 text-white hover:bg-indigo-800`,
-      // Only when shown: the forced display would un-hide it.
-      cancelButton: canEdit ? `${CHIP} bg-slate-100 text-slate-700 hover:bg-slate-200` : "",
-    },
+    ...chipButtons(canEdit ? `${chipIcon("O")}Save` : `${chipIcon("X")}Close`, undefined, canEdit),
   });
   if (!isConfirmed || !canEdit) return;
   if (room) return room.set(selected);
-  localStorage.setItem("ettt-difficulty", selected);
-  applyDifficulty(selected);
+  localStorage.setItem("ettt-mode", selected.mode);
+  localStorage.setItem("ettt-difficulty", selected.difficulty);
+  applySettings(selected);
   mode?.refresh?.();
 }
 

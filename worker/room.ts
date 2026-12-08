@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { applyMove, newGame, otherSide, type GameState, type Side } from "../shared/engine";
+import { applyMove, GAME_MODES, newGame, otherSide, type GameMode, type GameState, type Side } from "../shared/engine";
 import {
   CLOSE,
   FORFEIT_MS,
@@ -27,7 +27,8 @@ interface RoomData {
   endReason: EndReason | null;
   rematch: Record<Side, boolean>;
   score: Record<Side, number>;
-  /** Missing in rooms stored before difficulty existed. */
+  /** Missing in rooms stored before settings existed. */
+  mode?: GameMode;
   difficulty?: Difficulty;
   /** Token of the room creator; passes to the remaining player if they leave. */
   host?: string | null;
@@ -67,6 +68,7 @@ export class Room extends DurableObject<Env> {
       endReason: null,
       rematch: { X: false, O: false },
       score: { X: 0, O: 0 },
+      mode: "endless",
       difficulty: "medium",
       host: null,
       offlineSince: { X: null, O: null },
@@ -129,6 +131,7 @@ export class Room extends DurableObject<Env> {
         room.game = result.state;
         room.lastMove = { side, cell: msg.cell, removed: result.removed };
         if (result.state.winner) this.finish(result.state.winner, "line");
+        else if (result.state.draw) this.finish(null, "draw");
         break;
       }
       case "rematch": {
@@ -143,10 +146,15 @@ export class Room extends DurableObject<Env> {
         }
         break;
       }
-      case "difficulty": {
-        if (room.host !== room.seats[side] || !DIFFICULTIES.includes(msg.value)) return this.sendError(ws, "bad_request");
+      case "settings": {
+        if (room.host !== room.seats[side] || !GAME_MODES.includes(msg.mode) || !DIFFICULTIES.includes(msg.difficulty)) {
+          return this.sendError(ws, "bad_request");
+        }
         if (room.status === "playing") return this.sendError(ws, "game_in_progress");
-        room.difficulty = msg.value;
+        room.mode = msg.mode;
+        room.difficulty = msg.difficulty;
+        // Show the right empty board while still waiting for an opponent.
+        if (room.status === "waiting") room.game = newGame(msg.mode);
         break;
       }
       case "leave": {
@@ -225,17 +233,19 @@ export class Room extends DurableObject<Env> {
 
   private startGame(): void {
     const room = this.room!;
-    room.game = newGame();
+    room.game = newGame(room.mode ?? "endless");
     room.status = "playing";
     room.endReason = null;
     room.rematch = { X: false, O: false };
     room.lastMove = null;
   }
 
-  private finish(winner: Side, reason: EndReason): void {
+  /** `winner` is null for a draw. */
+  private finish(winner: Side | null, reason: EndReason): void {
     const room = this.room!;
     room.status = "finished";
     room.endReason = reason;
+    if (!winner) return;
     room.score[winner]++;
     if (!room.game.winner) room.game = { ...room.game, winner, winLine: null };
   }
@@ -287,6 +297,7 @@ export class Room extends DurableObject<Env> {
       seats: { X: seat("X"), O: seat("O") },
       rematch: room.rematch,
       score: room.score,
+      mode: room.mode ?? "endless",
       difficulty: room.difficulty ?? "medium",
       host: this.sideOf(room.host ?? null),
       lastMove: room.lastMove,

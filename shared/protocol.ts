@@ -1,4 +1,4 @@
-import type { GameState, Side } from "./engine";
+import type { GameMode, GameState, Side } from "./engine";
 
 /** Room codes use an alphabet without look-alike characters (no I, O, 0, 1). */
 export const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -17,7 +17,7 @@ export type Difficulty = "easy" | "medium" | "hard";
 export const DIFFICULTIES: readonly Difficulty[] = ["easy", "medium", "hard"];
 
 export type RoomStatus = "waiting" | "playing" | "finished";
-export type EndReason = "line" | "forfeit" | "left";
+export type EndReason = "line" | "draw" | "forfeit" | "left";
 
 export interface SeatView {
   /** Someone holds this seat. */
@@ -36,8 +36,10 @@ export interface RoomView {
   seats: Record<Side, SeatView>;
   rematch: Record<Side, boolean>;
   score: Record<Side, number>;
+  /** Room settings for the next game. `game.mode` is the mode of the game on the board. */
+  mode: GameMode;
   difficulty: Difficulty;
-  /** The side of the room creator, who alone can change the difficulty, and only between games. */
+  /** The side of the room creator, who alone can change the settings, and only between games. */
   host: Side | null;
   /** The move that produced this state, so clients can play sounds/animations. */
   lastMove: { side: Side; cell: number; removed: number | null } | null;
@@ -46,7 +48,7 @@ export interface RoomView {
 export type ClientMessage =
   | { type: "move"; cell: number }
   | { type: "rematch" }
-  | { type: "difficulty"; value: Difficulty }
+  | { type: "settings"; mode: GameMode; difficulty: Difficulty }
   | { type: "leave" };
 
 export type ErrorCode =

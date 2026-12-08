@@ -108,4 +108,29 @@ describe("engine", () => {
       expect(s.board.filter((c) => c !== null).length).toBeLessThanOrEqual(6);
     }
   });
+
+  describe("normal mode", () => {
+    it("keeps every piece and never fades", () => {
+      // X: 0, 1, 5, 8   O: 3, 4, 6
+      const s = play([0, 3, 1, 4, 5, 6, 8], newGame("normal"));
+      expect(s.queue.X).toEqual([0, 1, 5, 8]);
+      expect(s.board.filter((c) => c !== null)).toHaveLength(7);
+      expect(fadingCell(s, "X")).toBeNull();
+    });
+
+    it("wins with a line among more than 3 pieces", () => {
+      // X: 0, 4, 5, 3 -> row 3-4-5
+      const s = play([0, 1, 4, 8, 5, 2, 3], newGame("normal"));
+      expect(s.winner).toBe("X");
+      expect(s.winLine).toEqual([3, 4, 5]);
+    });
+
+    it("is a draw when the board fills with no line, and then refuses moves", () => {
+      // X O X / X O O / O X X
+      const s = play([0, 1, 2, 4, 3, 5, 7, 6, 8], newGame("normal"));
+      expect(s.winner).toBeNull();
+      expect(s.draw).toBe(true);
+      expect(applyMove(s, "O", 0)).toEqual({ ok: false, error: "game_over" });
+    });
+  });
 });

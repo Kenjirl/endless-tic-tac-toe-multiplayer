@@ -105,7 +105,7 @@ export class Board {
       const q = piece ? game.queue[piece] : [];
       const age = q.length - 1 - q.indexOf(i);
       value.classList.remove(...ALL_COLORS);
-      value.classList.add(piece && !game.winner ? pieceColor(piece, age, this.difficulty) : "text-white");
+      value.classList.add(piece && !game.winner && game.mode !== "normal" ? pieceColor(piece, age, this.difficulty) : "text-white");
 
       const won = winLine.has(i);
       cell.classList.toggle("bg-rose-700", won && game.winner === "X");
